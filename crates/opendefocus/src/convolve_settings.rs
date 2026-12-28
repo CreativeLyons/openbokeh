@@ -1,0 +1,597 @@
+//! GPU-facing convolution uniform (`ConvolveSettings`), its global and non-uniform flag sets,
+//! and the sample-weight helpers. The struct layout must match the WGSL uniform; a size test guards it.
+use crate::renders::coma::COMA_STEPS;
+use bitflags::bitflags;
+use bytemuck::{Pod, Zeroable};
+use core::f32::consts::PI;
+use glam::{IVec4, UVec2, Vec2, Vec4};
+/// Upper bound on one sample weight, 2/pi. `compute_sample_weight` never returns more than this.
+const LARGEST_WEIGHT: f32 = 1.0 / (PI * 0.5);
+
+/// Base number of sample points added to each ring when the base pattern is used.
+const BASE_SAMPLES: u32 = 20;
+
+#[must_use]
+#[inline]
+/// Calculate the base number of points to distribute along a ring
+fn get_points_for_ring(ring_id: u32, samples: u32, use_base_points: bool) -> u32 {
+    if ring_id == 0 {
+        return 1;
+    }
+    let mut base_points = 0;
+    if use_base_points {
+        base_points += BASE_SAMPLES;
+    }
+
+    base_points += ring_id * 2;
+    ((samples as f32) * 0.1 * (base_points as f32)) as u32
+}
+
+bitflags! {
+    /// These are the most commonly used flags, to reduce memory reads they are together
+    #[derive(Debug, Clone, Copy, Zeroable, Pod, PartialEq)]
+    #[repr(C)]
+    pub struct GlobalFlags: u32 {
+        /// Processing in 2d or using depth map
+        const IS_2D                                         = 0b00000001;
+        /// Use a simple disc, this prevents reads to the filter kernel
+        const SIMPLE_DISC                                   = 0b00000010;
+        /// Merge low defocus size over the original image
+        const HIGH_RESOLUTION_INTERPOLATION                 = 0b00000100;
+        /// Use non uniform bokeh calculations
+        const USE_NON_UNIFORM                               = 0b00001000;
+        /// Inverse the bokeh shape in the foreground
+        const INVERSE_FOREGROUND_BOKEH_SHAPE                = 0b00010000;
+        /// Enable offset size of the filter kernel per channel
+        const AXIAL_ABERRATION_ENABLE                       = 0b00100000;
+        /// Interpret the y from bottom to top
+        const INVERSE_Y                                     = 0b01000000;
+        /// Let the blurred foreground cut into the bokeh of the background
+        const ECLIPSED_BOKEH                                = 0b10000000;
+        /// The aperture image holds the same value in every channel, so it weighs every channel alike
+        const MONOCHROME_APERTURE                           = 0b1_00000000;
+
+    }
+
+    #[derive(Debug, Clone, Copy, Zeroable, Pod, PartialEq)]
+    #[repr(C)]
+    /// Switches for the non-uniform effects (catseye, astigmatism, barndoors and spherical aberration), stored in one word.
+    pub struct NonUniformFlags: u32 {
+        /// Use Catseye non uniform calculations
+        const CATSEYE_ENABLED                               = 0b00000001;
+        /// Flag indicating whether to invert catseye for foreground
+        const CATSEYE_INVERSE                               = 0b00000010;
+        /// Flag indicating whether to invert catseye for foreground
+        const CATSEYE_INVERSE_FOREGROUND                    = 0b00000100;
+        /// Flag indicating whether catseye is screen relative
+        const CATSEYE_SCREEN_RELATIVE                       = 0b00001000;
+        /// Enable the astigmatism artifact
+        const ASTIGMATISM_ENABLED                           = 0b00010000;
+        /// Enable the barndoors cutting of bokehs
+        const BARNDOORS_ENABLED                             = 0b00100000;
+        /// Inverse the entirity of barndoors
+        const BARNDOORS_INVERSE                             = 0b01000000;
+        /// Inverse barndoors only in foreground
+        const BARNDOORS_INVERSE_FOREGROUND                  = 0b10000000;
+        /// Astigmatism with a negative amount, which squeezes along the perpendicular axis
+        const ASTIGMATISM_TURNED                            = 0b100000000;
+        /// Enable the spherical aberration profile of the discs
+        const SPHERICAL_ENABLED                             = 0b10_00000000;
+        /// The aperture is a table of the shapes of coma; set together with the astigmatism
+        const COMA_ENABLED                                  = 0b100_00000000;
+    }
+
+}
+
+/// Artifact that is caused by the light rays entering the lens at a different
+/// rate at different focal distances.
+pub struct AxialAberration {
+    /// Flag indicating whether axial aberration is enabled
+    pub enable: bool,
+    /// Amount of the axial aberration effect
+    pub amount: f32,
+    /// Color type for the aberration
+    pub color_type: AxialAberrationType,
+}
+
+#[repr(u32)]
+/// Colour pairing used by axial aberration. The discriminant is the value stored in `ConvolveSettings::axial_aberration_type`.
+pub enum AxialAberrationType {
+    /// Red and blue color combination
+    RedBlue = 1,
+    /// Blue and yellow color combination
+    BlueYellow = 2,
+    /// Green and purple color combination
+    GreenPurple = 3,
+}
+
+/// Settings structure for convolution operations.
+#[derive(Copy, Clone, Debug, Default, Pod, Zeroable)]
+#[repr(C, align(16))]
+pub struct ConvolveSettings {
+    /// Region to process as (x0, y0, x1, y1) in full-frame pixels; only this region is gathered
+    pub process_region: IVec4,
+    /// Full frame as (x0, y0, x1, y1) in full-frame pixels
+    pub full_region: IVec4,
+    /// Resolution of the render (width, height)
+    pub resolution: UVec2,
+    /// Resolution of the filter (width, height)
+    pub filter_resolution: UVec2,
+    /// Center point of the convolution
+    pub center: Vec2,
+    /// Global operation flags
+    pub flags: u32,
+    /// Bit set of non-uniform effect flags
+    pub non_uniform_flags: u32,
+    /// Number of samples to use for convolution
+    pub samples: u32,
+    /// Pixel aspect ratio
+    pub pixel_aspect: f32,
+    /// Base size for convolution
+    pub size: f32,
+    /// Maximum size for convolution
+    pub max_size: f32,
+    /// Amount of catseye effect
+    pub catseye_amount: f32,
+    /// Gamma correction for catseye
+    pub catseye_gamma: f32,
+    /// Softness of catseye edges
+    pub catseye_softness: f32,
+    /// Amount of astigmatism
+    pub astigmatism_amount: f32,
+    /// Gamma correction for astigmatism
+    pub astigmatism_gamma: f32,
+    /// Amount of barndoors effect
+    pub barndoors_amount: f32,
+    /// Gamma correction for barndoors
+    pub barndoors_gamma: f32,
+    /// Top position of barndoors
+    pub barndoors_top: f32,
+    /// Bottom position of barndoors
+    pub barndoors_bottom: f32,
+    /// Left position of barndoors
+    pub barndoors_left: f32,
+    /// Right position of barndoors
+    pub barndoors_right: f32,
+    /// Normalization factor for filter aspect ratio
+    pub filter_aspect_ratio_normalizer: f32,
+    /// Number of image elements supplied by the caller
+    pub image_elements: u32,
+    /// Distance between rings in the filter
+    pub ring_distance: f32,
+    /// Aspect ratio of the filter
+    pub filter_aspect_ratio: f32,
+    /// Normalization factor for pixel aspect
+    pub pixel_aspect_normalizer: f32,
+    /// Pixels of the full-size frame that one pixel of this render covers: one, or two for the half-size render.
+    /// Spherical aberration fades in with the radius in full-size pixels.
+    pub full_size_scale: f32,
+    /// Amount of axial aberration applied to the colour channels
+    pub axial_aberration_amount: f32,
+    /// Colour pairing: 1 is red-blue, 2 is blue-yellow and 3 is green-purple. Other values are read as red-blue.
+    pub axial_aberration_type: i32,
+
+    /// Amount of spherical aberration, from -1 to 1; it also aligns the axial scales to 16 bytes.
+    pub spherical_amount: f32,
+    /// Radius of each channel (red, green, blue, alpha) of a near disc of CoC one under axial aberration, from
+    /// `with_axial_scales`.
+    pub axial_near_scale: Vec4,
+    /// Radius of each channel of a far disc of CoC minus one under axial aberration, made positive.
+    pub axial_far_scale: Vec4,
+    /// Weight of a whole lens in each channel: the integral of the aperture over a disc of radius one, or zero where
+    /// only a walk tells. The gather fills it in.
+    pub aperture_weight: Vec4,
+    /// Box of every shape of coma in shares of the CoC: its middle away from the middle of the lens, half its length,
+    /// half its width, and the farthest reach up to it. The shapes behind the focus come first, then those in front.
+    pub coma_boxes: [[Vec4; COMA_STEPS]; 2],
+}
+
+/// Returns whether `pixel_aspect` is exactly one, the only value at which the
+/// gather does not squeeze the bokeh. The plain-circle pipelines and the Fast
+/// highlight scatter draw round discs, so they serve square pixels only.
+#[must_use]
+pub(crate) fn is_square_pixel_aspect(pixel_aspect: f32) -> bool {
+    pixel_aspect.total_cmp(&1.0).is_eq()
+}
+
+/// Share of a source's distance by which the astigmatic warp moves it per unit of amount (`0.4` times the
+/// kernel's `2` in the gather).
+pub const ASTIGMATIC_WARP: f32 = 0.8;
+/// Smallest share of a source's distance the astigmatic warp may leave, below which `astigmatic_reach` gives up:
+/// a reach of ten times the CoC is the whole search anyway.
+pub const MIN_ASTIGMATIC_SQUEEZE: f32 = 0.1;
+
+impl ConvolveSettings {
+    /// Returns the weight of one sample for a CoC radius in pixels.
+    /// The ring point counts are summed until the radius is covered, and the result is `1 / total_points`, capped at `LARGEST_WEIGHT`.
+    pub fn compute_sample_weight(&self, coc: f32) -> f32 {
+        let mut total_points = 1;
+        let mut ring_id = 0;
+        let mut remaining_coc = coc;
+
+        while remaining_coc > 0.0 {
+            total_points += get_points_for_ring(ring_id, self.samples, true);
+            remaining_coc -= self.ring_distance;
+            ring_id += 1;
+        }
+        (1.0 / (total_points as f32)).min(LARGEST_WEIGHT)
+    }
+
+    /// Precomputes `compute_sample_weight` for every whole CoC radius from 0 up to `max_size`, rounded up.
+    /// Entries beyond that range stay zero.
+    pub fn get_sample_weights(&self) -> [f32; 2048] {
+        let mut weights = [0.0; 2048];
+        for coc in 0..=(self.max_size.ceil() as i32) {
+            weights[coc as usize] = self.compute_sample_weight(coc as f32);
+        }
+        weights
+    }
+
+    /// Returns the full frame size in pixels, computed as `full_region` (z - x) by (w - y).
+    pub fn get_image_resolution(&self) -> UVec2 {
+        UVec2::new(
+            (self.full_region.z - self.full_region.x) as u32,
+            (self.full_region.w - self.full_region.y) as u32,
+        )
+    }
+
+    /// Get the coordinates in screen-space based on the full region
+    pub fn get_real_coordinates(&self, coordinates: UVec2) -> UVec2 {
+        UVec2::new(
+            (self.full_region.x as u32) + coordinates.x,
+            (self.full_region.y as u32) + coordinates.y,
+        )
+    }
+
+    /// Returns the distance from the middle of the lens at which the screen position of the lens effects is one: half
+    /// the frame, wherever the image begins that the lens centre is counted from.
+    pub(crate) fn screen_normalizer(&self) -> Vec2 {
+        self.resolution.as_vec2() * 0.5
+    }
+
+    /// Returns how many times its CoC a source in the frame rectangle from `low` to `high` (frame positions, x and
+    /// y) can reach through the astigmatic warp, 1 without astigmatism. The warp moves a source at distance `d` by
+    /// `ASTIGMATIC_WARP * amount * d` scaled per axis by the source's screen position, along rows of a rotation that
+    /// may be parallel, so it shortens `d` by at most that times the length of the scaled screen position. `d` is the
+    /// distance as shown, which with anamorphic pixels is at least that in pixels. Infinite where the warp may fold a distant source onto the destination.
+    #[must_use]
+    pub fn astigmatic_reach(&self, low: Vec2, high: Vec2) -> f32 {
+        let lens_effects =
+            GlobalFlags::from_bits_truncate(self.flags).contains(GlobalFlags::USE_NON_UNIFORM);
+        let astigmatic = NonUniformFlags::from_bits_truncate(self.non_uniform_flags)
+            .contains(NonUniformFlags::ASTIGMATISM_ENABLED);
+        if lens_effects && self.has_coma() {
+            return self.coma_reach(low, high);
+        }
+        if !lens_effects || !astigmatic || self.astigmatism_amount == 0.0 {
+            return 1.0;
+        }
+        let screen = ((low - self.center).abs().max((high - self.center).abs())
+            / self.screen_normalizer())
+        .powf(1.0 / self.astigmatism_gamma);
+        let squeeze = 1.0 - ASTIGMATIC_WARP * self.astigmatism_amount.abs() * screen.length();
+        if squeeze < MIN_ASTIGMATIC_SQUEEZE {
+            f32::INFINITY
+        } else {
+            1.0 / squeeze
+        }
+    }
+
+    /// Whether the aperture is a table of the shapes of coma.
+    #[must_use]
+    pub(crate) fn has_coma(&self) -> bool {
+        NonUniformFlags::from_bits_truncate(self.non_uniform_flags)
+            .contains(NonUniformFlags::COMA_ENABLED)
+    }
+
+    /// Returns how many times its CoC the light of a source in the frame rectangle from `low` to `high` can land away
+    /// (`coma_reach` in the shader).
+    fn coma_reach(&self, low: Vec2, high: Vec2) -> f32 {
+        let scale = self.pixel_aspect_scale();
+        let far = ((low - self.center).abs().max((high - self.center).abs()) * scale).length();
+        let share = (far / (self.screen_normalizer() * scale).length()).min(1.0);
+        let index = ((share * (COMA_STEPS - 1) as f32).ceil() as usize).min(COMA_STEPS - 1);
+        let [behind, in_front] = &self.coma_boxes;
+        behind[index].w.max(in_front[index].w) * 1.0001
+    }
+
+    /// Returns how far away, in pixels, the nearer one of the pixels beside and above the frame position `position` looks
+    /// through the astigmatic warp, 1 without astigmatism. The warp squeezes a disc and the pixel that it is measured
+    /// with alike, so a small one has to be this much larger to reach the next pixel.
+    #[must_use]
+    pub fn astigmatic_neighbor(&self, position: Vec2) -> f32 {
+        let flags = NonUniformFlags::from_bits_truncate(self.non_uniform_flags);
+        let lens_effects =
+            GlobalFlags::from_bits_truncate(self.flags).contains(GlobalFlags::USE_NON_UNIFORM);
+        if !lens_effects
+            || !flags.contains(NonUniformFlags::ASTIGMATISM_ENABLED)
+            || self.astigmatism_amount == 0.0
+            || self.has_coma()
+        {
+            return 1.0;
+        }
+        let from_center = position - self.center;
+        let scale = self.pixel_aspect_scale();
+        let direction = (from_center * scale).normalize_or_zero();
+        let screen = from_center / self.screen_normalizer();
+        let powered = screen.signum()
+            * screen.abs().powf(1.0 / self.astigmatism_gamma)
+            * ASTIGMATIC_WARP
+            * self.astigmatism_amount.abs();
+        // `astigmatic_warp` in the shader, for one pixel along each axis.
+        let offsets = if flags.contains(NonUniformFlags::ASTIGMATISM_TURNED) {
+            [powered * direction.x, powered * direction.y]
+        } else {
+            let turned = Vec2::new(powered.y, -powered.x);
+            [turned * direction.y, turned * -direction.x]
+        };
+        ((Vec2::X + offsets[0]).length() * scale.x).min((Vec2::Y + offsets[1]).length() * scale.y)
+    }
+
+    /// Returns the factors that turn a distance in pixels into one as shown, in units of the finer axis
+    /// (`pixel_aspect_scale` in the shader).
+    fn pixel_aspect_scale(&self) -> Vec2 {
+        Vec2::new(self.pixel_aspect.max(1.0), 1.0 / self.pixel_aspect.min(1.0))
+    }
+
+    /// Returns the radius of each channel (red, green, blue, alpha) of a disc of signed `coc` under axial
+    /// aberration: the paired channels shrink by up to a quarter of the amount, on the side its sign and the CoC's
+    /// choose. Every channel keeps `coc` without axial aberration.
+    #[must_use]
+    pub fn axial_radii(&self, coc: f32) -> [f32; 4] {
+        if !GlobalFlags::from_bits_truncate(self.flags)
+            .contains(GlobalFlags::AXIAL_ABERRATION_ENABLE)
+        {
+            return [coc; 4];
+        }
+        let amount = self.axial_aberration_amount;
+        let corrected = (amount * 0.25).abs();
+        let polarity = if coc < 0.0 { 1.0 } else { -1.0 } * amount;
+        let mut offsets = [0.0; 3];
+        match self.axial_aberration_type {
+            2 => {
+                if polarity < 0.0 {
+                    offsets[0] = corrected;
+                    offsets[1] = corrected;
+                }
+                if polarity > 0.0 {
+                    offsets[2] = corrected;
+                }
+            }
+            3 => {
+                if polarity > 0.0 {
+                    offsets[0] = corrected;
+                    offsets[2] = corrected;
+                }
+                if polarity < 0.0 {
+                    offsets[1] = corrected * 0.5;
+                }
+            }
+            _ => {
+                if polarity > 0.0 {
+                    offsets[0] = corrected;
+                }
+                offsets[1] = corrected * 0.5;
+                if polarity < 0.0 {
+                    offsets[2] = corrected;
+                }
+            }
+        }
+        [
+            coc * (1.0 - offsets[0]),
+            coc * (1.0 - offsets[1]),
+            coc * (1.0 - offsets[2]),
+            coc,
+        ]
+    }
+
+    /// Returns the settings with `axial_near_scale` and `axial_far_scale` derived from the axial aberration fields,
+    /// so that the shader scales a CoC instead of choosing the channel offsets for every source.
+    #[must_use]
+    pub fn with_axial_scales(mut self) -> Self {
+        self.axial_near_scale = Vec4::from_array(self.axial_radii(1.0));
+        self.axial_far_scale = -Vec4::from_array(self.axial_radii(-1.0));
+        self
+    }
+
+    /// Decodes the axial aberration fields. `enable` is read from the `AXIAL_ABERRATION_ENABLE` bit of `flags`,
+    /// and unknown colour types map to red-blue.
+    pub fn get_axial_aberration_settings(&self) -> AxialAberration {
+        AxialAberration {
+            enable: GlobalFlags::from_bits_retain(self.flags)
+                .contains(GlobalFlags::AXIAL_ABERRATION_ENABLE),
+            amount: self.axial_aberration_amount,
+            color_type: match self.axial_aberration_type {
+                2 => AxialAberrationType::BlueYellow,
+                3 => AxialAberrationType::GreenPurple,
+                _ => AxialAberrationType::RedBlue,
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+/// Unit tests for the convolution uniform layout.
+mod tests {
+    use super::*;
+
+    /// Struct size must stay aligned with the WGSL uniform layout
+    #[test]
+    fn test_struct_size() {
+        assert_eq!(core::mem::size_of::<ConvolveSettings>(), 1232);
+    }
+
+    #[test]
+    /// Verifies ring point counts: the centre is one point and later rings scale with samples and base points.
+    fn ring_point_counts_scale_with_samples_and_base_points() {
+        assert_eq!(get_points_for_ring(0, 50, true), 1);
+        assert_eq!(get_points_for_ring(0, 50, false), 1);
+        assert_eq!(get_points_for_ring(1, 50, true), 110);
+        assert_eq!(get_points_for_ring(2, 50, false), 20);
+    }
+
+    #[test]
+    /// Verifies the sample weight steps down when a ring is added, with the zero-radius weight capped at the largest weight.
+    fn sample_weight_counts_rings_covering_the_radius() {
+        let settings = ConvolveSettings {
+            samples: 50,
+            ring_distance: 10.0,
+            ..Default::default()
+        };
+        assert!((settings.compute_sample_weight(0.0) - LARGEST_WEIGHT).abs() < f32::EPSILON);
+        assert!((settings.compute_sample_weight(5.0) - 0.5).abs() < f32::EPSILON);
+        assert!((settings.compute_sample_weight(10.0) - 0.5).abs() < f32::EPSILON);
+        assert!((settings.compute_sample_weight(10.5) - 1.0 / 112.0).abs() < 1e-7);
+    }
+
+    #[test]
+    /// Verifies the precomputed table covers whole radii up to the rounded-up max size and leaves the rest zero.
+    fn sample_weight_table_covers_rounded_up_max_size() {
+        let settings = ConvolveSettings {
+            samples: 50,
+            ring_distance: 10.0,
+            max_size: 10.2,
+            ..Default::default()
+        };
+        let weights = settings.get_sample_weights();
+        assert!((weights[0] - LARGEST_WEIGHT).abs() < f32::EPSILON);
+        assert!((weights[5] - 0.5).abs() < f32::EPSILON);
+        assert!((weights[11] - 1.0 / 112.0).abs() < 1e-7);
+        assert!(weights[12].abs() < f32::EPSILON);
+        assert_eq!(weights.len(), 2048);
+    }
+
+    #[test]
+    /// Verifies the image size and coordinate mapping use the full region origin.
+    fn image_size_and_coordinates_use_full_region_origin() {
+        let settings = ConvolveSettings {
+            full_region: IVec4::new(100, 200, 2020, 1280),
+            ..Default::default()
+        };
+        assert_eq!(settings.get_image_resolution(), UVec2::new(1920, 1080));
+        assert_eq!(
+            settings.get_real_coordinates(UVec2::new(3, 4)),
+            UVec2::new(103, 204)
+        );
+    }
+
+    #[test]
+    /// Verifies axial aberration decoding reads the enable bit from flags and maps unknown colour types to red-blue.
+    fn axial_aberration_decodes_enable_bit_and_colour_type() {
+        let mut settings = ConvolveSettings {
+            flags: GlobalFlags::AXIAL_ABERRATION_ENABLE.bits(),
+            axial_aberration_amount: 0.75,
+            axial_aberration_type: 2,
+            ..Default::default()
+        };
+        let decoded = settings.get_axial_aberration_settings();
+        assert!(decoded.enable);
+        assert!((decoded.amount - 0.75).abs() < f32::EPSILON);
+        assert!(matches!(
+            decoded.color_type,
+            AxialAberrationType::BlueYellow
+        ));
+
+        settings.axial_aberration_type = 3;
+        assert!(matches!(
+            settings.get_axial_aberration_settings().color_type,
+            AxialAberrationType::GreenPurple
+        ));
+        settings.axial_aberration_type = 1;
+        assert!(matches!(
+            settings.get_axial_aberration_settings().color_type,
+            AxialAberrationType::RedBlue
+        ));
+        settings.axial_aberration_type = 99;
+        assert!(matches!(
+            settings.get_axial_aberration_settings().color_type,
+            AxialAberrationType::RedBlue
+        ));
+
+        settings.flags = GlobalFlags::IS_2D.bits();
+        assert!(!settings.get_axial_aberration_settings().enable);
+    }
+
+    #[test]
+    /// Verifies the uniform's axial scales reproduce `axial_radii` for both CoC signs and every colour pairing, so
+    /// the shader's `coc * scale` matches the CPU scatter.
+    fn axial_scales_reproduce_axial_radii() {
+        for (kind, amount) in [(1, 0.75), (2, -1.5), (3, 8.0)] {
+            let settings = ConvolveSettings {
+                flags: GlobalFlags::AXIAL_ABERRATION_ENABLE.bits(),
+                axial_aberration_amount: amount,
+                axial_aberration_type: kind,
+                ..Default::default()
+            }
+            .with_axial_scales();
+            for coc in [6.5, -6.5] {
+                let scale = if coc < 0.0 {
+                    settings.axial_far_scale
+                } else {
+                    settings.axial_near_scale
+                };
+                let expected = Vec4::from_array(settings.axial_radii(coc));
+                assert!(
+                    (scale * coc - expected).abs().max_element() < 1.0e-5,
+                    "{kind} {amount} {coc}"
+                );
+            }
+        }
+        let plain = ConvolveSettings::default().with_axial_scales();
+        assert_eq!(plain.axial_near_scale, Vec4::ONE);
+        assert_eq!(plain.axial_far_scale, Vec4::ONE);
+    }
+
+    #[test]
+    /// Verifies the astigmatic reach: none at the lens centre, the bound `1 / (1 - 0.8 * amount * |screen|)` at the
+    /// corner, unbounded where the warp folds, the same for anamorphic pixels, and 1 without astigmatism.
+    fn astigmatic_reach_bounds_the_warp() {
+        let lens = ConvolveSettings {
+            flags: GlobalFlags::USE_NON_UNIFORM.bits(),
+            non_uniform_flags: NonUniformFlags::ASTIGMATISM_ENABLED.bits(),
+            resolution: UVec2::new(200, 100),
+            center: Vec2::new(100.0, 50.0),
+            astigmatism_amount: 0.5,
+            astigmatism_gamma: 1.0,
+            pixel_aspect: 1.0,
+            ..Default::default()
+        };
+        assert_eq!(lens.astigmatic_reach(lens.center, lens.center), 1.0);
+        let corner = lens.astigmatic_reach(Vec2::ZERO, Vec2::ZERO);
+        assert!(
+            (corner - 1.0 / (1.0 - 0.4 * 2.0f32.sqrt())).abs() < 1.0e-5,
+            "{corner}"
+        );
+        let folding = ConvolveSettings {
+            astigmatism_amount: 2.0,
+            ..lens
+        };
+        assert_eq!(
+            folding.astigmatic_reach(Vec2::ZERO, Vec2::ZERO),
+            f32::INFINITY
+        );
+        let anamorphic = ConvolveSettings {
+            pixel_aspect: 2.0,
+            ..lens
+        };
+        assert_eq!(anamorphic.astigmatic_reach(Vec2::ZERO, Vec2::ZERO), corner);
+        // An image that begins just left of the middle of the frame, then right of it: the same place in the frame.
+        for left in [90.0, 100.0, 150.0] {
+            let offset = Vec2::new(left, 0.0);
+            let cropped = ConvolveSettings {
+                center: lens.center - offset,
+                ..lens
+            };
+            let place = Vec2::new(180.0, 80.0);
+            assert_eq!(
+                cropped.astigmatic_reach(place - offset, place - offset),
+                lens.astigmatic_reach(place, place)
+            );
+        }
+        let plain = ConvolveSettings {
+            non_uniform_flags: 0,
+            ..lens
+        };
+        assert_eq!(plain.astigmatic_reach(Vec2::ZERO, Vec2::ZERO), 1.0);
+    }
+}

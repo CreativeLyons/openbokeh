@@ -1,0 +1,19 @@
+# Builds
+target/
+dist/
+*.dylib
+*.so
+*.dll
+*.o
+*.a
+
+# Python
+__pycache__/
+*.pyc
+
+# Local files
+.env
+*.log
+result.png
+
+.DS_Store

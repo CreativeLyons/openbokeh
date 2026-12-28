@@ -1,0 +1,25 @@
+[package]
+name = "openbokeh-nuke"
+description = "Native Nuke node for the OpenDefocus 0.4 engine"
+version = "0.1.0"
+authors = ["Tony Lyons"]
+edition.workspace = true
+license.workspace = true
+repository = "https://github.com/CreativeLyons/openbokeh"
+publish = false
+
+[lib]
+name = "openbokeh_nuke"
+crate-type = ["cdylib"]
+
+[dependencies]
+bokeh-creator = { path = "../bokeh-creator", default-features = false, features = ["renderer"] }
+opendefocus = { path = "../opendefocus" }
+ndarray = "0.17.2"
+pollster = "1"
+
+[build-dependencies]
+cc = "1"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "warn"

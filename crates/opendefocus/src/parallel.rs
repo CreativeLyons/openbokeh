@@ -1,0 +1,120 @@
+//! Runs independent host work on several threads, or on the calling thread where the platform has none.
+use std::ops::Range;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// Most threads to use, or 0 for one per core.
+static LIMIT: AtomicUsize = AtomicUsize::new(0);
+
+/// Sets the most threads that work on the CPU uses, for host programs with a limit of their own. 0, the default, is
+/// one per core.
+pub fn set_thread_limit(count: usize) {
+    LIMIT.store(count, Ordering::Relaxed);
+}
+
+/// Smallest number of items worth a thread of its own.
+const MIN_BAND: usize = 4096;
+
+/// Returns how many tasks to split work into: the available threads up to the limit, or one on the web.
+pub(crate) fn thread_count() -> usize {
+    if cfg!(target_arch = "wasm32") {
+        return 1;
+    }
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    match LIMIT.load(Ordering::Relaxed) {
+        0 => cores,
+        limit => limit.min(cores),
+    }
+}
+
+/// Runs `tasks` at the same time and returns their results in order. The web has no threads and runs them one after
+/// the other. A panic of a task is resumed on the calling thread.
+pub(crate) fn run_all<R: Send, F: FnOnce() -> R + Send>(tasks: Vec<F>) -> Vec<R> {
+    if cfg!(target_arch = "wasm32") || tasks.len() < 2 {
+        return tasks.into_iter().map(|task| task()).collect();
+    }
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = tasks.into_iter().map(|task| scope.spawn(task)).collect();
+        handles
+            .into_iter()
+            .map(|handle| {
+                handle
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+            .collect()
+    })
+}
+
+/// Splits `0..count` into one range per thread, each a multiple of `unit` items long except the last, runs `work` on
+/// them at the same time and returns the results in order.
+pub(crate) fn map_bands<R: Send>(
+    count: usize,
+    unit: usize,
+    work: impl Fn(Range<usize>) -> R + Sync,
+) -> Vec<R> {
+    let band = band_length(count, unit);
+    let work = &work;
+    run_all(
+        (0..count)
+            .step_by(band)
+            .map(|start| move || work(start..(start + band).min(count)))
+            .collect(),
+    )
+}
+
+/// Fills `output` in bands of whole `unit`s at the same time. `work` gets the index of the first item and the band.
+pub fn fill_bands<T: Send>(output: &mut [T], unit: usize, work: impl Fn(usize, &mut [T]) + Sync) {
+    let band = band_length(output.len(), unit);
+    let work = &work;
+    run_all(
+        output
+            .chunks_mut(band)
+            .enumerate()
+            .map(|(index, chunk)| move || work(index * band, chunk))
+            .collect(),
+    );
+}
+
+/// Returns a copy of `values`, made in bands at the same time. A GPU readback is copied into fresh memory, and one
+/// thread copying a full frame spends most of its time faulting that memory in.
+pub(crate) fn copied<T: bytemuck::Pod + Send + Sync>(values: &[T]) -> Vec<T> {
+    let mut copy: Vec<T> = bytemuck::zeroed_vec(values.len());
+    fill_bands(&mut copy, 1, |start, band| {
+        band.copy_from_slice(&values[start..start + band.len()]);
+    });
+    copy
+}
+
+/// Length of a band of `count` items: whole `unit`s, at least [`MIN_BAND`] items.
+fn band_length(count: usize, unit: usize) -> usize {
+    count
+        .div_ceil(thread_count())
+        .max(MIN_BAND)
+        .next_multiple_of(unit.max(1))
+}
+
+#[cfg(test)]
+/// Tests for the band helpers.
+mod tests {
+    use super::*;
+
+    #[test]
+    /// Verifies that bands cover every item once, in order and in whole units.
+    fn bands_cover_every_item_in_order() {
+        for count in [0, 1, MIN_BAND, 10 * MIN_BAND + 7] {
+            let ranges = map_bands(count, 10, |range| range);
+            assert!(ranges.iter().all(|range| range.start % 10 == 0));
+            let covered: Vec<usize> = ranges.into_iter().flatten().collect();
+            assert!(covered.into_iter().eq(0..count));
+            let mut output = vec![0; count];
+            fill_bands(&mut output, 10, |first, band| {
+                for (offset, value) in band.iter_mut().enumerate() {
+                    *value = first + offset;
+                }
+            });
+            assert!(output.into_iter().eq(0..count));
+            let values: Vec<u32> = (0..count as u32).collect();
+            assert_eq!(copied(&values), values);
+        }
+    }
+}

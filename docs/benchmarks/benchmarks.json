@@ -1,0 +1,285 @@
+{
+ "provisional": false,
+ "computer": "Mac Studio, Apple M5 Max, 18 CPU cores, 32 GPU cores, 36 GB memory, macOS 27.2, Nuke 16.1v2",
+ "pull": {
+  "title": "Rack focus, seconds per frame",
+  "note": "Classroom, HD, deep input, disc aperture. Average of 120 frames.",
+  "frames": 120,
+  "rows": [
+   {
+    "node": "openBokeh",
+    "label": "openBokeh",
+    "gpu": 0.285,
+    "commit": null,
+    "date": "28 December 2026",
+    "cpu": 0.671
+   },
+   {
+    "node": "ZDefocus",
+    "label": "ZDefocus",
+    "gpu": 1.696,
+    "commit": null,
+    "date": "26 December 2026",
+    "cpu": 3.945
+   },
+   {
+    "node": "Bokeh",
+    "label": "Bokeh with deep (CPU only)",
+    "cpu": 7.195,
+    "commit": null,
+    "date": "26 December 2026"
+   }
+  ]
+ },
+ "macbook": {
+  "title": "The same rack focus on a laptop, seconds per frame",
+  "note": "MacBook Pro, Apple M1, 16 GB. Average of 10 frames spread over the rack focus.",
+  "computer": "MacBook Pro, Apple M1, 8 CPU cores, 8 GPU cores, 16 GB memory, macOS 27.3, Nuke 16.1v2",
+  "rows": [
+   {
+    "node": "openBokeh",
+    "label": "openBokeh",
+    "gpu": 2.418,
+    "cpu": 3.389,
+    "commit": null,
+    "date": "26 December 2026"
+   },
+   {
+    "node": "ZDefocus",
+    "label": "ZDefocus",
+    "gpu": 11.005,
+    "cpu": 17.328
+   },
+   {
+    "node": "Bokeh",
+    "label": "Bokeh with deep (CPU only)",
+    "cpu": 31.885
+   }
+  ]
+ },
+ "setups": {
+  "title": "openBokeh by setup, seconds per frame",
+  "note": "HD, Accurate. Classroom scene with a depth channel, except the two rows with deep input.",
+  "rows": [
+   {
+    "case": "disc",
+    "name": "Disc, depth channel",
+    "gpu": 0.159,
+    "gpu_frames": 4,
+    "cpu": 0.439,
+    "cpu_frames": 2
+   },
+   {
+    "case": "disc f0.1",
+    "name": "Disc, large defocus",
+    "gpu": 0.236,
+    "gpu_frames": 4,
+    "cpu": 0.55,
+    "cpu_frames": 2
+   },
+   {
+    "case": "blades",
+    "name": "6 blades",
+    "gpu": 0.266,
+    "gpu_frames": 4,
+    "cpu": 0.929,
+    "cpu_frames": 2
+   },
+   {
+    "case": "tinted",
+    "name": "Custom aperture image, tinted",
+    "gpu": 0.291,
+    "gpu_frames": 4,
+    "cpu": 1.44,
+    "cpu_frames": 2
+   },
+   {
+    "case": "cats eye",
+    "name": "Cat's eye",
+    "gpu": 0.229,
+    "gpu_frames": 4,
+    "cpu": 0.68,
+    "cpu_frames": 2
+   },
+   {
+    "case": "astigmatism",
+    "name": "Astigmatism",
+    "gpu": 0.229,
+    "gpu_frames": 4,
+    "cpu": 0.715,
+    "cpu_frames": 2
+   },
+   {
+    "case": "axial",
+    "name": "Axial aberration with alphas",
+    "gpu": 0.441,
+    "gpu_frames": 4,
+    "cpu": 1.221,
+    "cpu_frames": 2
+   },
+   {
+    "case": "all lens effects",
+    "name": "Five lens effects, no deep",
+    "gpu": 1.481,
+    "gpu_frames": 2,
+    "cpu": 2.054,
+    "cpu_frames": 1
+   },
+   {
+    "case": "classroom deep",
+    "name": "Classroom, deep input",
+    "gpu": 0.218,
+    "gpu_frames": 4,
+    "cpu": 0.57,
+    "cpu_frames": 2
+   },
+   {
+    "case": "clock deep",
+    "name": "Clock with glass and hairs, deep input",
+    "gpu": 0.617,
+    "gpu_frames": 4,
+    "cpu": 1.386,
+    "cpu_frames": 2
+   }
+  ],
+  "big": [
+   {
+    "case": "clock 4k blades",
+    "name": "Clock in 4K, deep input, 6 blades",
+    "gpu": 10.92,
+    "gpu_frames": 1,
+    "cpu": 26.6,
+    "cpu_frames": 1
+   }
+  ],
+  "commit": null,
+  "date": "28 December 2026",
+  "slowest": [
+   {
+    "case": "clock deep six effects",
+    "name": "with six lens effects together",
+    "gpu": 14.379,
+    "gpu_frames": 2,
+    "cpu": 10.251,
+    "cpu_frames": 2
+   },
+   {
+    "case": "clock deep coma axial",
+    "name": "with strong coma and axial aberration",
+    "gpu": 37.771,
+    "gpu_frames": 2,
+    "cpu": 130.188,
+    "cpu_frames": 2
+   }
+  ]
+ },
+ "quality": {
+  "title": "PSNR against RenderMan depth of field",
+  "note": "Classroom, HD, in dB. Higher is closer.",
+  "rows": [
+   {
+    "name": "openBokeh, front depth",
+    "whole": 41.05,
+    "no windows": 42.375,
+    "edges": 38.399,
+    "front edges": 37.024,
+    "windows": 37.758
+   },
+   {
+    "name": "ZDefocus, front depth",
+    "whole": 39.611,
+    "no windows": 40.992,
+    "edges": 37.234,
+    "front edges": 36.061,
+    "windows": 36.237
+   },
+   {
+    "name": "ZDefocus, DeepToImage depth",
+    "whole": 38.234,
+    "no windows": 39.537,
+    "edges": 34.656,
+    "front edges": 33.806,
+    "windows": 34.975
+   },
+   {
+    "name": "Bokeh, front depth",
+    "whole": 37.268,
+    "no windows": 39.043,
+    "edges": 33.892,
+    "front edges": 31.634,
+    "windows": 33.383
+   },
+   {
+    "name": "Bokeh, DeepToImage depth",
+    "whole": 36.19,
+    "no windows": 37.679,
+    "edges": 32.223,
+    "front edges": 30.551,
+    "windows": 32.666
+   },
+   {
+    "name": "Bokeh, deep input",
+    "whole": 34.654,
+    "no windows": 39.017,
+    "edges": 34.075,
+    "front edges": 31.654,
+    "windows": 28.933
+   }
+  ],
+  "commit": null
+ },
+ "devices": {
+  "commit": null,
+  "pixels": 2073600,
+  "rows": [
+   {
+    "frame": 0,
+    "most": 0.31,
+    "largest": 0.9,
+    "over_1": 0
+   },
+   {
+    "frame": 20,
+    "most": 0.36,
+    "largest": 1.5,
+    "over_1": 8
+   },
+   {
+    "frame": 40,
+    "most": 0.39,
+    "largest": 1.6,
+    "over_1": 81
+   },
+   {
+    "frame": 50,
+    "most": 0.33,
+    "largest": 2.2,
+    "over_1": 5
+   },
+   {
+    "frame": 60,
+    "most": 0.29,
+    "largest": 5.0,
+    "over_1": 20
+   },
+   {
+    "frame": 80,
+    "most": 0.27,
+    "largest": 5.6,
+    "over_1": 14
+   },
+   {
+    "frame": 100,
+    "most": 0.27,
+    "largest": 2.9,
+    "over_1": 20
+   },
+   {
+    "frame": 119,
+    "most": 0.27,
+    "largest": 2.2,
+    "over_1": 13
+   }
+  ]
+ }
+}

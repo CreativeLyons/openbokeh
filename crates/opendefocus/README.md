@@ -1,0 +1,217 @@
+> **This is a changed copy of opendefocus 0.4.1, made for openBokeh from 21 December 2026 on.** The changes are listed in [NOTICE.md](../../NOTICE.md). The text below is from the original project, https://github.com/opendefocus/opendefocus, and describes that one.
+
+<h6 align="center">
+  <br>
+  <picture>
+    <source media="(max-width: 768px)" srcset="https://raw.githubusercontent.com/opendefocus/opendefocus/main/resources/header_mobile.png">
+    <img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/resources/header.png" alt="OpenDefocus" style="width: 100%;">
+  </picture>
+  <br></br>
+  <p>Logo thanks to <a href="https://www.instagram.com/welmaakt/">Welmoed Boersma</a>!</p>
+</h6>
+
+<h4 align="center">Lens-accurate defocus for images and VFX, rendered on the GPU</h4>
+
+<p align="center">
+    <a href="https://crates.io/crates/opendefocus"><img src="https://img.shields.io/crates/l/opendefocus" alt="License" /></a>
+    <a href="https://crates.io/crates/opendefocus"><img src="https://img.shields.io/crates/v/opendefocus" alt="Version" /></a>
+    <a href="https://pypi.org/project/opendefocus/"><img src="https://img.shields.io/pypi/v/opendefocus" alt="PyPI" /></a>
+    <a href="https://github.com/opendefocus/opendefocus/actions/workflows/test.yaml"><img src="https://github.com/opendefocus/opendefocus/actions/workflows/test.yaml/badge.svg" alt="Tests" /></a>
+</p>
+
+<p align="center">
+  <a href="https://opendefocus.github.io/opendefocus/download.html">Download</a> •
+  <a href="https://opendefocus.github.io/opendefocus/user_guide.html">User guide</a> •
+  <a href="https://opendefocus.github.io/opendefocus/hosts.html">Natron and Resolve</a> •
+  <a href="https://opendefocus.github.io/opendefocus/demo/">Try it in the browser</a> •
+  <a href="https://github.com/opendefocus/opendefocus/blob/main/CHANGELOG.md">Changelog</a>
+</p>
+
+![A night street defocused with OpenDefocus](https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/combined.jpg)
+
+OpenDefocus blurs an image the way a camera lens does. Give it an image and, if you have one, a depth pass or the camera's settings. It renders the out-of-focus parts with the bokeh shape and lens character you choose. It runs on the GPU and comes as an OpenFX plugin (for example in Natron and DaVinci Resolve), a command-line tool, a viewer and a Rust library. It is free and open source.
+
+One photo, focused on the bike and on the city:
+
+<table>
+  <tr>
+    <td width="50%"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/fg_focus.jpg" alt="Focus on the bike"></td>
+    <td width="50%"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/bg_focus.jpg" alt="Focus on the city"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Focus on the bike</sub></td>
+    <td align="center"><sub>Focus on the city</sub></td>
+  </tr>
+</table>
+
+## Features
+
+* **2D or depth based.** Blur the whole image by one amount, or per pixel from a depth pass (1/Z, real depth or a direct blur size).
+* **Camera data.** Set focal length, f-stop and filmback, or connect a camera, to match a real lens.
+* **Bokeh shapes.** Build one from blades, rotation and softness, or use any image.
+* **One render for preview and final frames.** Unified is exact where the eye sees it and fast elsewhere; Accurate is exact everywhere, for reference.
+* **Made for compositing.** HDR values and premultiplied alpha are kept, and the plugin renders only the region the host asks for.
+
+## Lens effects
+
+No real lens is perfect, and these imperfections make a render feel photographed. Each effect is optional and works with every bokeh shape.
+
+<table>
+  <tr>
+    <td width="50%"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/catseye.jpg" alt="Catseye"></td>
+    <td width="50%"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/astigmatism.jpg" alt="Astigmatism"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Catseye</sub></td>
+    <td align="center"><sub>Astigmatism</sub></td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td width="50%"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/axial_background.jpg" alt="Axial aberration"></td>
+    <td width="50%"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/inverse_focus.jpg" alt="Inverse foreground, with the background in focus"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Axial aberration</sub></td>
+    <td align="center"><sub>Inverse foreground, with the background in focus</sub></td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td width="50%"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/eclipsed_bokeh_off.jpg" alt="Eclipsed bokeh off"></td>
+    <td width="50%"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/eclipsed_bokeh_on.jpg" alt="Eclipsed bokeh on"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>A railing in front of city lights</sub></td>
+    <td align="center"><sub>The same with eclipsed bokeh: the railing cuts into the bokeh</sub></td>
+  </tr>
+</table>
+
+* [Catseye](https://opendefocus.github.io/opendefocus/detailed/non_uniform/catseye.html): bokeh becomes cat-eye shaped towards the edges of the frame.
+* [Barndoors](https://opendefocus.github.io/opendefocus/detailed/non_uniform/barndoors.html): bokeh is cut off straight, as by the doors of a matte box.
+* [Astigmatism](https://opendefocus.github.io/opendefocus/detailed/non_uniform/astigmatism.html): bokeh stretches more towards the edges of the frame.
+* [Axial aberration](https://opendefocus.github.io/opendefocus/detailed/non_uniform/axial_aberration.html): coloured fringes that change between in front of and behind focus.
+* [Inverse foreground](https://opendefocus.github.io/opendefocus/detailed/non_uniform/inverse_foreground.html): the lens effects are mirrored in front of focus, as they are in a real lens.
+* [Eclipsed bokeh](https://opendefocus.github.io/opendefocus/detailed/non_uniform/eclipsed_bokeh.html): blurred foreground objects cut into the bokeh behind them.
+
+## Install
+
+Download the installer for Linux, macOS or Windows from the [download page](https://opendefocus.github.io/opendefocus/download.html) and restart your host. The plugin needs a GPU. The [Natron and Resolve guide](https://opendefocus.github.io/opendefocus/hosts.html) shows where to find it and how to connect a depth pass, and the [quickstart](https://opendefocus.github.io/opendefocus/quickstart/index.html) explains the options.
+
+## How it works
+
+Every pixel gets a blur size (its circle of confusion) from the depth pass or the camera. Pixels in front of the focus plane and pixels behind it are kept in separate layers, so a blurred foreground can spread over the sharp area behind it, and the background behind it stays filled in.
+
+The blur itself is a gather: each output pixel adds up the light of every source pixel whose bokeh reaches it, weighted by the bokeh shape and the lens effects at that position. Accurate adds up every source pixel. To do that quickly it keeps the layers in trees of region sums, so a region that lies entirely inside a bokeh is added in one step and only its edges are read pixel by pixel. Unified, the default, samples at half resolution, draws bright highlights separately and restores the detail of in-focus pixels; at occlusion edges, around in-focus areas and where the blur is small it adds up every source pixel like Accurate. Finally the near layer is laid over the far one.
+
+```mermaid
+flowchart LR
+    image[Image] --> coc
+    depth[Depth pass or camera] --> coc[Blur size per pixel]
+    coc --> layers[Near and far layers]
+    bokeh[Bokeh shape and lens effects] --> gather
+    layers --> gather{{Gather}}
+    gather -->|Accurate| exact[Every source pixel, summed through region trees]
+    gather -->|Unified| fast[Half resolution samples, highlights and focus detail restored, exact at edges]
+    exact --> composite[Near layer over far layer]
+    fast --> composite
+    composite --> result[Result]
+```
+
+[ARCHITECTURE.md](https://github.com/opendefocus/opendefocus/blob/main/ARCHITECTURE.md) describes the renderer in detail.
+
+## Use it as a Rust library
+
+```sh
+cargo add opendefocus
+```
+
+```rust no_run
+use anyhow::Result;
+use image::{DynamicImage, Rgba32FImage};
+use image_ndarray::prelude::ImageArray;
+use opendefocus::OpenDefocusRenderer;
+use opendefocus::datamodel::Settings;
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let mut settings = Settings::default();
+    // set the defocus size in pixel radius, you can change whatever you want
+    settings.defocus.circle_of_confusion.size = 25.0;
+
+    // initialize a new renderer, this contains the runner instance (wgpu for example)
+    // its fine to throw away if you only use one image, else its good to reuse to prevent initializing all the time
+    let renderer = OpenDefocusRenderer::new(&mut settings).await?;
+
+    // load an example image
+    let image = image::load_from_memory(include_bytes!("../../../examples/simple/toad.png"))?.to_rgba32f();
+    let mut array = image.to_ndarray();
+
+    // then here we actually render
+    renderer
+        .render(settings, array.view_mut(), None, None)
+        .await?;
+
+    // just some loading to the image crate once again after rendering and storing it
+    let image: Rgba32FImage = Rgba32FImage::from_ndarray(array)?;
+    let image = DynamicImage::from(image).to_rgba8();
+    image.save("./result.png")?;
+    Ok(())
+}
+
+```
+
+All settings are listed in the [API documentation](https://docs.rs/opendefocus/latest/opendefocus/datamodel/index.html). The library works on `f32` RGBA images.
+
+## Use it in Python
+
+```sh
+pip install opendefocus
+```
+
+```python
+import numpy as np
+import opendefocus
+
+renderer = opendefocus.Renderer()  # initializes the GPU once; reuse it
+
+image = np.zeros((1080, 1920, 4), dtype=np.float32)  # linear, premultiplied RGBA
+image[540, 960] = 1.0
+
+settings = opendefocus.Settings()
+settings.defocus.circle_of_confusion.size = 20.0
+result = renderer.render(image, settings=settings)
+```
+
+Pass `depth=` for per-pixel blur and `bokeh=` for an aperture image. The settings are typed dataclasses that also read and write the command-line renderer's JSON. The [Python guide](https://opendefocus.github.io/opendefocus/python.html) covers the inputs, the settings and which setting each plugin parameter maps to.
+
+## Crates
+
+| Crate | What it is |
+| --- | --- |
+| [opendefocus](https://github.com/opendefocus/opendefocus/tree/main/crates/opendefocus) | The library |
+| [opendefocus-ofx](https://github.com/opendefocus/opendefocus/tree/main/crates/opendefocus-ofx) | OpenFX plugin |
+| [opendefocus-cli](https://github.com/opendefocus/opendefocus/tree/main/crates/opendefocus-cli) | Command-line renderer |
+| [opendefocus-ui](https://github.com/opendefocus/opendefocus/tree/main/crates/opendefocus-ui) | Image viewer, native and in the browser |
+| [opendefocus-python](https://github.com/opendefocus/opendefocus/tree/main/crates/opendefocus-python) | The `opendefocus` Python package |
+| [circle-of-confusion](https://github.com/opendefocus/opendefocus/tree/main/crates/circle-of-confusion) | Blur size from depth and camera data, also for Python |
+| [bokeh-creator](https://github.com/opendefocus/opendefocus/tree/main/crates/bokeh-creator) | Bokeh shape generator |
+| [image-ndarray](https://github.com/opendefocus/opendefocus/tree/main/crates/image-ndarray) | Conversions between `image` buffers and `ndarray` |
+
+## Build
+
+Install stable [Rust](https://rustup.rs/) 1.95 or newer, then:
+
+```sh
+cargo xtask --bundle-ofx      # OpenFX plugin, OpenDefocus.ofx.bundle
+cargo xtask --compile --cli   # command-line renderer
+cargo xtask ui                # build and open the viewer
+```
+
+The [building guide](https://opendefocus.github.io/opendefocus/developer/building.html) covers installers, the browser viewer and the other tools. To contribute, read [CONTRIBUTING.md](https://github.com/opendefocus/opendefocus/blob/main/CONTRIBUTING.md).
+
+## License
+
+[EUPL-1.2](https://github.com/opendefocus/opendefocus/blob/main/LICENSE). OpenDefocus is free; [donations](https://opendefocus.github.io/opendefocus/donate.html) help its development.
